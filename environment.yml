@@ -1,0 +1,23 @@
+name: wildfire-risk-indicator
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - earthaccess
+  - numpy
+  - pandas
+  - requests
+  - tqdm
+  - xarray
+  - matplotlib
+  - folium
+  - h5py
+  - netcdf4
+  - h5netcdf
+  - marimo
+  - python-dotenv
+  - fastapi
+  - uvicorn
+  - pytest
+  - httpx
+  - pip
