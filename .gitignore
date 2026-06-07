@@ -16,6 +16,12 @@ venv/
 env/
 
 # Data outputs
+data/testing/raw/SMAP/
+data/testing/
+data/raw/
+data/interim/
+*.h5
+*.csv
 data/raw/**/*
 data/interim/**/*
 data/processed/**/*

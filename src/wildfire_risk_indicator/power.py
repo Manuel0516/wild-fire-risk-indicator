@@ -1,25 +1,149 @@
-"""NASA POWER climate download and composite helpers."""
+"""Actions for downloading and cleaning NASA POWER climate data.
+
+NASA POWER provides daily climate variables for a latitude/longitude point. This
+file follows the same pattern as the FIRMS file:
+
+1. Build the POWER daily point API URL.
+2. Download daily data for one point or many grid points.
+3. Clean the table into the project climate columns.
+4. Save raw and cleaned CSV files.
+"""
 
 from __future__ import annotations
 
-from pathlib import Path
+import json
 import time
+from datetime import date, datetime
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import urlopen
 
 import pandas as pd
-import requests
 
-from wildfire_risk_indicator.config import CLIMATE_PARAMETERS
-from wildfire_risk_indicator.dates import assign_3day_periods
+from wildfire_risk_indicator.config import (
+    DAYS_COMPOSITION,
+    POWER_COMMUNITY,
+    POWER_PARAMETERS,
+    TEST_END_DATE,
+    TRAIN_START_DATE,
+)
+
+POWER_API_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
+POWER_FILL_VALUE_LIMIT = -900
+
+POWER_CLEAN_COLUMNS = [
+    "period_id",
+    "period_start",
+    "period_end",
+    "lat",
+    "lon",
+    "cell_id",
+    "t2m_mean",
+    "t2m_max",
+    "wind_mean",
+    "wind_max",
+    "precipitation_total",
+    "humidity_mean",
+    "power_n_observations",
+]
+
+POWER_DAILY_COLUMNS = [
+    "date",
+    "lat",
+    "lon",
+    "cell_id",
+    *POWER_PARAMETERS,
+]
 
 
-POWER_DAILY_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
+def power_api_date(value: str | date | datetime) -> str:
+    """Convert a date value to the YYYYMMDD format expected by NASA POWER."""
+    if isinstance(value, datetime):
+        return value.strftime("%Y%m%d")
+    if isinstance(value, date):
+        return value.strftime("%Y%m%d")
+    return value.replace("-", "")
 
 
-def get_grid_points(path: Path) -> pd.DataFrame:
-    """Load a grid from an existing 3-day SMAP file."""
-    df = pd.read_csv(path)
+def build_power_point_url(
+    lat: float,
+    lon: float,
+    *,
+    start_date: str | date | datetime = TRAIN_START_DATE,
+    end_date: str | date | datetime = TEST_END_DATE,
+    parameters: list[str] | tuple[str, ...] = POWER_PARAMETERS,
+    community: str = POWER_COMMUNITY,
+) -> str:
+    """Build the NASA POWER daily point API URL for one grid point."""
+    query = {
+        "parameters": ",".join(parameters),
+        "community": community,
+        "longitude": lon,
+        "latitude": lat,
+        "start": power_api_date(start_date),
+        "end": power_api_date(end_date),
+        "format": "JSON",
+    }
+    return f"{POWER_API_URL}?{urlencode(query)}"
+
+
+def download_power_point(
+    lat: float,
+    lon: float,
+    *,
+    cell_id: int | None = None,
+    start_date: str | date | datetime = TRAIN_START_DATE,
+    end_date: str | date | datetime = TEST_END_DATE,
+    parameters: list[str] | tuple[str, ...] = POWER_PARAMETERS,
+    community: str = POWER_COMMUNITY,
+    timeout_seconds: int = 60,
+) -> pd.DataFrame:
+    """Download NASA POWER daily climate data for one latitude/longitude point."""
+    url = build_power_point_url(
+        lat,
+        lon,
+        start_date=start_date,
+        end_date=end_date,
+        parameters=parameters,
+        community=community,
+    )
+
+    with urlopen(url, timeout=timeout_seconds) as response:
+        data = json.loads(response.read().decode("utf-8"))
+
+    parameter_data = data["properties"]["parameter"]
+    rows = []
+
+    for date_string in parameter_data[parameters[0]].keys():
+        row = {
+            "date": pd.to_datetime(date_string, format="%Y%m%d").date(),
+            "lat": lat,
+            "lon": lon,
+            "cell_id": cell_id,
+        }
+        for parameter in parameters:
+            row[parameter] = parameter_data[parameter].get(date_string)
+        rows.append(row)
+
+    return pd.DataFrame(rows)
+
+
+def load_grid_points(path: Path | str) -> pd.DataFrame:
+    """Load grid points from a CSV with lat/lon or latitude/longitude columns."""
+    grid = pd.read_csv(path)
+    rename_columns = {}
+    if "latitude" in grid.columns and "lat" not in grid.columns:
+        rename_columns["latitude"] = "lat"
+    if "longitude" in grid.columns and "lon" not in grid.columns:
+        rename_columns["longitude"] = "lon"
+    grid = grid.rename(columns=rename_columns)
+
+    missing = {"lat", "lon"} - set(grid.columns)
+    if missing:
+        raise ValueError(f"Grid CSV is missing required columns: {sorted(missing)}")
+
     points = (
-        df[["lat", "lon"]]
+        grid[["lat", "lon"]]
         .drop_duplicates()
         .sort_values(["lat", "lon"])
         .reset_index(drop=True)
@@ -28,104 +152,104 @@ def get_grid_points(path: Path) -> pd.DataFrame:
     return points
 
 
-def download_power_point(
-    lat: float,
-    lon: float,
-    start_date: str,
-    end_date: str,
-    parameters: list[str] | None = None,
-    timeout: int = 60,
-) -> pd.DataFrame:
-    """Download NASA POWER daily climate data for one grid point."""
-    selected = parameters or CLIMATE_PARAMETERS
-    params = {
-        "parameters": ",".join(selected),
-        "community": "AG",
-        "longitude": lon,
-        "latitude": lat,
-        "start": start_date.replace("-", ""),
-        "end": end_date.replace("-", ""),
-        "format": "JSON",
-    }
-
-    response = requests.get(POWER_DAILY_URL, params=params, timeout=timeout)
-    response.raise_for_status()
-    parameter_data = response.json()["properties"]["parameter"]
-
-    rows = []
-    for date_str in parameter_data[selected[0]].keys():
-        row = {
-            "date": pd.to_datetime(date_str, format="%Y%m%d"),
-            "lat": lat,
-            "lon": lon,
-        }
-        for parameter in selected:
-            row[parameter] = parameter_data[parameter].get(date_str)
-        rows.append(row)
-
-    return pd.DataFrame(rows)
-
-
 def download_power_grid(
-    points: pd.DataFrame,
-    start_date: str,
-    end_date: str,
-    parameters: list[str] | None = None,
+    grid_points: pd.DataFrame,
+    *,
+    start_date: str | date | datetime = TRAIN_START_DATE,
+    end_date: str | date | datetime = TEST_END_DATE,
+    parameters: list[str] | tuple[str, ...] = POWER_PARAMETERS,
+    community: str = POWER_COMMUNITY,
     sleep_seconds: float = 0.2,
+    show_progress: bool = True,
 ) -> pd.DataFrame:
     """Download NASA POWER daily climate data for all grid points."""
     frames = []
-    for point in points.itertuples(index=False):
-        frame = download_power_point(
-            lat=float(point.lat),
-            lon=float(point.lon),
+    total_points = len(grid_points)
+
+    for index, (_, point) in enumerate(grid_points.iterrows(), start=1):
+        if show_progress:
+            print(
+                f"[POWER {index}/{total_points}] "
+                f"Downloading lat={point['lat']}, lon={point['lon']}..."
+            )
+
+        point_data = download_power_point(
+            float(point["lat"]),
+            float(point["lon"]),
+            cell_id=int(point["cell_id"]),
             start_date=start_date,
             end_date=end_date,
             parameters=parameters,
+            community=community,
         )
-        frame["cell_id"] = int(point.cell_id)
-        frames.append(frame)
-        time.sleep(sleep_seconds)
+        frames.append(point_data)
+
+        if show_progress:
+            print(
+                f"[POWER {index}/{total_points}] "
+                f"Rows in this point: {len(point_data):,}"
+            )
+
+        if sleep_seconds > 0:
+            time.sleep(sleep_seconds)
 
     if not frames:
-        raise RuntimeError("No POWER data was downloaded.")
-    return clean_power_daily(pd.concat(frames, ignore_index=True), parameters=parameters)
+        return pd.DataFrame(columns=POWER_DAILY_COLUMNS)
+
+    return pd.concat(frames, ignore_index=True)
 
 
-def clean_power_daily(
+def clean_power_daily_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """Clean raw NASA POWER rows into daily climate columns."""
+    if df.empty:
+        return pd.DataFrame(columns=POWER_DAILY_COLUMNS)
+
+    clean = df.copy()
+    clean["date"] = pd.to_datetime(clean["date"], errors="coerce").dt.date
+
+    for column in ["lat", "lon", "cell_id", *POWER_PARAMETERS]:
+        if column in clean.columns:
+            clean[column] = pd.to_numeric(clean[column], errors="coerce")
+
+    for parameter in POWER_PARAMETERS:
+        clean.loc[clean[parameter] <= POWER_FILL_VALUE_LIMIT, parameter] = pd.NA
+
+    clean = clean.dropna(subset=["date", "lat", "lon"])
+    clean["cell_id"] = clean["cell_id"].astype("Int64")
+    clean = clean[POWER_DAILY_COLUMNS]
+    return clean.sort_values(["date", "cell_id", "lat", "lon"]).reset_index(drop=True)
+
+
+def clean_power_dataframe(
     df: pd.DataFrame,
-    parameters: list[str] | None = None,
+    *,
+    start_date: str | date | datetime = TRAIN_START_DATE,
+    days_composition: int = DAYS_COMPOSITION,
 ) -> pd.DataFrame:
-    """Clean a NASA POWER daily dataframe."""
-    selected = parameters or CLIMATE_PARAMETERS
-    out = df.copy()
-    out["date"] = pd.to_datetime(out["date"])
-    for column in ["cell_id", "lat", "lon"]:
-        if column in out.columns:
-            out[column] = pd.to_numeric(out[column], errors="coerce")
-    if "cell_id" in out.columns:
-        out["cell_id"] = out["cell_id"].astype("Int64")
+    """Clean raw POWER rows and aggregate them into multi-day climate composites."""
+    daily = clean_power_daily_dataframe(df)
+    if daily.empty:
+        return pd.DataFrame(columns=POWER_CLEAN_COLUMNS)
 
-    for parameter in selected:
-        out[parameter] = pd.to_numeric(out[parameter], errors="coerce")
-        out.loc[out[parameter] <= -900, parameter] = pd.NA
+    composite_days = max(1, int(days_composition))
+    period_start_date = pd.to_datetime(start_date)
+    composite = daily.copy()
+    composite["date"] = pd.to_datetime(composite["date"])
+    composite = composite[composite["date"] >= period_start_date].copy()
+    composite["days_since_start"] = (
+        composite["date"] - period_start_date
+    ).dt.days
+    composite["period_id"] = composite["days_since_start"] // composite_days
+    composite["period_start"] = period_start_date + pd.to_timedelta(
+        composite["period_id"] * composite_days,
+        unit="D",
+    )
+    composite["period_end"] = composite["period_start"] + pd.Timedelta(
+        days=composite_days - 1,
+    )
 
-    return out.sort_values(["date", "lat", "lon"]).reset_index(drop=True)
-
-
-def make_3day_power_composites(
-    df: pd.DataFrame,
-    start_date=None,
-    end_date=None,
-    parameters: list[str] | None = None,
-) -> pd.DataFrame:
-    """Aggregate daily NASA POWER rows into 3-day grid-cell composites."""
-    selected = parameters or CLIMATE_PARAMETERS
-    working = clean_power_daily(df, parameters=selected)
-    working = assign_3day_periods(working, start_date=start_date, end_date=end_date)
-
-    out = (
-        working.groupby(
+    grouped = (
+        composite.groupby(
             ["period_id", "period_start", "period_end", "cell_id", "lat", "lon"],
             as_index=False,
         )
@@ -139,4 +263,32 @@ def make_3day_power_composites(
             power_n_observations=("T2M", "count"),
         )
     )
-    return out
+
+    grouped = grouped[POWER_CLEAN_COLUMNS]
+    return grouped.sort_values(
+        ["period_start", "cell_id", "lat", "lon"],
+    ).reset_index(drop=True)
+
+
+def save_power_csv(df: pd.DataFrame, output_path: Path | str) -> Path:
+    """Save a POWER dataframe as CSV, creating the parent folder if needed."""
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False)
+    return path
+
+
+__all__ = [
+    "POWER_API_URL",
+    "POWER_CLEAN_COLUMNS",
+    "POWER_DAILY_COLUMNS",
+    "POWER_FILL_VALUE_LIMIT",
+    "build_power_point_url",
+    "clean_power_dataframe",
+    "clean_power_daily_dataframe",
+    "download_power_grid",
+    "download_power_point",
+    "load_grid_points",
+    "power_api_date",
+    "save_power_csv",
+]

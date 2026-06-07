@@ -6,8 +6,6 @@ dependencies:
   - earthaccess
   - numpy
   - pandas
-  - requests
-  - tqdm
   - xarray
   - matplotlib
   - folium
@@ -16,8 +14,4 @@ dependencies:
   - h5netcdf
   - marimo
   - python-dotenv
-  - fastapi
-  - uvicorn
-  - pytest
-  - httpx
   - pip

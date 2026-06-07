@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wildfire Risk Indicator</title>
+    <link rel="stylesheet" href="./src/styles/app.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="topbar">
+        <div>
+          <h1>Wildfire Risk Indicator</h1>
+          <p id="coverage-message">Loading data coverage...</p>
+        </div>
+        <div class="status-pill" id="coverage-pill">Checking</div>
+      </section>
+
+      <section class="metric-grid" id="metric-grid" aria-live="polite"></section>
+
+      <section class="workspace">
+        <aside class="controls" aria-label="Dashboard controls">
+          <label>
+            Period
+            <select id="period-select"></select>
+          </label>
+          <label>
+            Map metric
+            <select id="metric-select">
+              <option value="soil_moisture_mean">Soil moisture</option>
+              <option value="t2m_max">Max temperature</option>
+              <option value="wind_max">Max wind</option>
+              <option value="precipitation_total">Precipitation</option>
+              <option value="humidity_mean">Humidity</option>
+              <option value="fire_detected">Fire label</option>
+            </select>
+          </label>
+          <label class="check-row">
+            <input id="fire-only" type="checkbox" />
+            Fire rows only
+          </label>
+          <button id="reset-view" type="button">Reset</button>
+        </aside>
+
+        <section class="chart-panel chart-wide">
+          <div class="panel-heading">
+            <h2>3-day trend</h2>
+            <span id="trend-label"></span>
+          </div>
+          <svg id="trend-chart" role="img" aria-label="Time series chart"></svg>
+        </section>
+
+        <section class="chart-panel">
+          <div class="panel-heading">
+            <h2>Spatial view</h2>
+            <span id="map-label"></span>
+          </div>
+          <svg id="map-chart" role="img" aria-label="Spatial grid map"></svg>
+        </section>
+
+        <section class="chart-panel">
+          <div class="panel-heading">
+            <h2>Label balance</h2>
+            <span>FIRMS target</span>
+          </div>
+          <svg id="label-chart" role="img" aria-label="Fire label balance chart"></svg>
+        </section>
+      </section>
+
+      <section class="table-panel">
+        <div class="panel-heading">
+          <h2>Selected rows</h2>
+          <span id="table-count"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Period</th>
+                <th>Cell</th>
+                <th>Lat</th>
+                <th>Lon</th>
+                <th>Soil</th>
+                <th>Temp</th>
+                <th>Wind</th>
+                <th>Rain</th>
+                <th>Humidity</th>
+                <th>Fire</th>
+              </tr>
+            </thead>
+            <tbody id="row-table"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="./src/app.js"></script>
+  </body>
+</html>
